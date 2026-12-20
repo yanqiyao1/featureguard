@@ -6,6 +6,91 @@ from tests.test_engine import check, codes
 
 
 class AliasTests(unittest.TestCase):
+    def test_imported_groups_concatenate_into_an_independent_list(self):
+        result = check("""
+            from config import FIRST, ALL
+            FIRST.append("height")
+            m.fit(a, y)
+            m.predict(df[ALL])
+        """, {"config": "FIRST = ['lat']\nSECOND = ['lon']\nALL = FIRST + SECOND"})
+        self.assertEqual(codes(result), ["FG001"])
+
+    def test_ignored_import_time_augmented_add_invalidates_aliases(self):
+        result = check("""
+            from config import ALIAS, EXTRA
+            m.fit(a, y)
+            m.predict(df[ALIAS])
+            m.predict(df[EXTRA])
+        """, {"config": """
+            COLS = ["lon", "lat"]
+            ALIAS = COLS
+            EXTRA = ["lon", "lat"]
+            COLS += EXTRA
+        """})
+        self.assertCountEqual(codes(result), ["FG900", "FG003"])
+        self.assertEqual(result.verified, 1)
+
+    def test_default_addition_copies_the_list_at_definition_time(self):
+        result = check("""
+            cols = ["lon", "lat"]
+            cols.reverse()
+            def prepare(names=cols + []):
+                return df[names]
+            cols.reverse()
+            m.fit(a, y)
+            m.predict(prepare())
+        """)
+        self.assertEqual(codes(result), ["FG001"])
+
+    def test_add_allocates_but_augmented_add_updates_the_object(self):
+        result = check("""
+            first = ["lon"]
+            second = ["lat"]
+            both = first + second
+            alias = first
+            first += ("lat",)
+            m.fit(a, y)
+            m.predict(df[alias])
+            first.reverse()
+            m.predict(df[both])
+            m.predict(df[alias])
+            m.predict(df[second + ["lon"]])
+        """)
+        self.assertEqual((result.verified, codes(result)), (2, ["FG001", "FG001"]))
+
+    def test_augmented_add_reads_target_before_rhs_and_preserves_snapshots(self):
+        result = check("""
+            cols = ["lon"]
+            original = cols
+            cols += (cols := ["lat"])
+            m.fit(a, y)
+            x = df[cols]
+            cols += cols
+            m.predict(x)
+            m.predict(df[original])
+        """)
+        self.assertEqual((result.verified, codes(result)), (1, ["FG002"]))
+        self.assertEqual(result.diagnostics[0].actual, ("lon", "lat", "lon", "lat"))
+
+    def test_augmented_add_keeps_rhs_branches_separate(self):
+        result = check("""
+            cols = ["lon"]
+            m.fit(a, y)
+            cols += ["lat"] if flag else ["lon"]
+            m.predict(df[cols])
+        """)
+        self.assertEqual(codes(result), ["FG004"])
+
+    def test_unknown_augmented_add_forgets_other_aliases(self):
+        result = check("""
+            cols = ["lon", "lat"]
+            alias = cols
+            m.fit(a, y)
+            cols += external_names()
+            m.predict(df[alias])
+        """)
+        self.assertEqual((result.verified, codes(result)), (0, ["FG900", "FG003"]))
+
     def test_slicing_a_list_allocates_an_independent_copy(self):
         result = check("""
             cols = ["lon", "lat"]

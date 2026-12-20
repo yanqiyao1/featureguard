@@ -123,6 +123,16 @@ def attribute(base: Value, name: str) -> Value:
     return UNKNOWN
 
 
+def concatenate_columns(left: Value, right: Value) -> Value:
+    """Unlike extend, + requires matching sequence types and never mutates either."""
+    if not isinstance(left, Columns) or not isinstance(right, Columns):
+        return UNKNOWN
+    if left.is_tuple != right.is_tuple or len(left.names) + len(right.names) > _MAX_COLUMNS:
+        return UNKNOWN
+    result = Columns(left.names + right.names, left.is_tuple)
+    return result if result.is_tuple else ListRef(result)
+
+
 def list_update(cols: Columns, method: str, args: tuple[Value, ...]) -> Columns | None:
     """Return a new snapshot for a known in-place update, or defer to havoc."""
     names = cols.names

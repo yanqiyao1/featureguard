@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 
 from .domain import (
     UNKNOWN, BoundMethod, Columns, Frame, Items, ListRef, Loc, Location, Matrix,
-    Model, Symbol, Text, Unknown, Value,
+    Model, Symbol, Text, Unknown, Value, list_update,
 )
 
 
@@ -59,6 +59,17 @@ class State:
 
     def read(self, value: Value) -> Value:
         return self.columns(value) if isinstance(value, ListRef) else value
+
+    def update_list(self, ref: ListRef, method: str, args: tuple[Value, ...], at: Location) -> bool:
+        cols = self.columns(ref)
+        if not isinstance(cols, Columns):
+            return False
+        updated = list_update(cols, method, tuple(self.read(v) for v in args))
+        if updated is None:
+            return False
+        self.lists[ref] = updated
+        self.record(f"list.{method}", at)
+        return True
 
     def index_key(self, key: Value) -> Value:
         """Read a list at selection time, including the column axis of .loc[:, cols]."""

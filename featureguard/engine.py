@@ -13,7 +13,7 @@ from collections.abc import Iterator
 from .diagnostics import Observation, Observations
 from .domain import (
     UNKNOWN, BoundMethod, Columns, Frame, Items, ListRef, Location, Matrix, Model,
-    Symbol, Text, Unknown, Value, attribute, library_call, list_update, literal, subscript,
+    Symbol, Text, Unknown, Value, attribute, concatenate_columns, library_call, literal, subscript,
 )
 from .project import Module, Project
 from .result import CheckResult, Diagnostic
@@ -100,20 +100,29 @@ class _Engine:
                         if isinstance(child, ast.Name) and isinstance(child.ctx, (ast.Store, ast.Del)):
                             env[child.id] = UNKNOWN
 
-    @staticmethod
-    def declaration(node: ast.expr, env: dict[str, Value]) -> Value:
+    def declaration(self, node: ast.expr, env: dict[str, Value], state: State | None = None) -> Value:
+        """Read simple configuration declarations without executing import-time code."""
         if isinstance(node, ast.Name):
             return env.get(node.id, UNKNOWN)
         if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
             return attribute(env.get(node.value.id, UNKNOWN), node.attr)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            def snapshot(part: ast.expr) -> Value:
+                value = self.declaration(part, env, state)
+                if isinstance(value, ListRef):
+                    return state.columns(value) if state else value.initial
+                return value
+
+            return concatenate_columns(snapshot(node.left), snapshot(node.right))
         return _constant(node)
 
-    def capture_defaults(self, fn: ast.FunctionDef, name: str, env: dict[str, Value]) -> None:
+    def capture_defaults(self, fn: ast.FunctionDef, name: str, env: dict[str, Value],
+                         state: State | None = None) -> None:
         # A definition captures each default once. Keep the binding with the
         # module so a later reassignment or a second call cannot replace it.
         for node in (*fn.args.defaults, *fn.args.kw_defaults):
             if node is not None:
-                env[_default_key(name, node)] = self.declaration(node, env)
+                env[_default_key(name, node)] = self.declaration(node, env, state)
 
     def resolve(self, val: Value, s: State) -> Value:
         """Resolve local source references; imported modules are never executed."""
@@ -158,17 +167,23 @@ class _Engine:
         # A literal list is useful at import time only if an ignored top-level
         # call or indirect write does not subsequently receive a reference to it.
         for item in ast.walk(n):
-            if isinstance(item, ast.Call) or (
-                    isinstance(item, (ast.Subscript, ast.Attribute)) and isinstance(item.ctx, ast.Store)):
-                for name in (e.id for e in ast.walk(item) if isinstance(e, ast.Name)):
-                    bound = env.get(name)
-                    if isinstance(bound, BoundMethod):
-                        bound = bound.receiver
-                    if isinstance(bound, (ListRef, Items)):
-                        for alias, value in env.items():
-                            if contains(value, bound):
-                                env[alias] = UNKNOWN
-                        self.cutoff(mod.location(item), f"Import-time operation may mutate {name!r}; schema forgotten.")
+            if isinstance(item, ast.AugAssign):
+                affected = item.target
+            elif isinstance(item, ast.Call):
+                affected = item
+            elif isinstance(item, (ast.Subscript, ast.Attribute)) and isinstance(item.ctx, ast.Store):
+                affected = item.value
+            else:
+                continue
+            for name in (e.id for e in ast.walk(affected) if isinstance(e, ast.Name)):
+                bound = env.get(name)
+                if isinstance(bound, BoundMethod):
+                    bound = bound.receiver
+                if isinstance(bound, (ListRef, Items)):
+                    for alias, value in env.items():
+                        if contains(value, bound):
+                            env[alias] = UNKNOWN
+                    self.cutoff(mod.location(item), f"Import-time operation may mutate {name!r}; schema forgotten.")
 
     def block(self, body: list[ast.stmt], paths: list[State], mod: Module) -> list[State]:
         for stmt in body:
@@ -267,7 +282,7 @@ class _Engine:
             name = f"{m.name}.{n.name}@{n.lineno}"
             val = Symbol(name) if name in self.funcs and not n.decorator_list else UNKNOWN
             if isinstance(n, ast.FunctionDef) and isinstance(val, Symbol):
-                self.capture_defaults(n, name, s.frames[-1])
+                self.capture_defaults(n, name, s.frames[-1], s)
             s.bind(n.name, val)
         elif isinstance(n, ast.If):
             out = []
@@ -275,6 +290,20 @@ class _Engine:
                 out.extend([branch] if take is None else
                            self.block(n.body if take else n.orelse, [branch], m))
             return self.bound(out, at)
+        elif (isinstance(n, ast.AugAssign) and isinstance(n.op, ast.Add)
+              and isinstance(n.target, ast.Name)
+              and isinstance(self.lookup(s, m, n.target.id), ListRef)):
+            # The target is read before the RHS, which may rebind that name.
+            out = []
+            for st, (ref, rhs) in self.sequence([n.target, n.value], s, m):
+                if isinstance(ref, ListRef) and st.update_list(ref, "extend", (rhs,), at):
+                    st.bind(n.target.id, ref)
+                else:
+                    self.cutoff(at, "Unknown list extension; previous column order was forgotten.")
+                    st.havoc(ref)
+                    st.bind(n.target.id, UNKNOWN)
+                out.append(st)
+            return out
         elif isinstance(n, (ast.Assign, ast.AnnAssign, ast.Expr, ast.Return)):
             expr = n.value
             if expr is None:
@@ -347,6 +376,9 @@ class _Engine:
             return [(s, literal(n, ()))]
         if isinstance(n, (ast.List, ast.Tuple)):
             return [(p, _literal(n, vals)) for p, vals in self.sequence(n.elts, s, m)]
+        if isinstance(n, ast.BinOp) and isinstance(n.op, ast.Add):
+            return [(p, concatenate_columns(p.read(left), p.read(right)))
+                    for p, (left, right) in self.sequence([n.left, n.right], s, m)]
         if isinstance(n, ast.Attribute):
             return [(p, self.resolve(attribute(base, n.attr), p))
                     for p, base in self.expr(n.value, s, m)]
@@ -395,15 +427,10 @@ class _Engine:
         if isinstance(func, BoundMethod):
             recv, method = func.receiver, func.name
         if isinstance(recv, ListRef) and not packed and not kwargs:
-            cols = s.columns(recv)
-            if isinstance(cols, Columns):
-                if method == "copy" and not args:
-                    return [(s, ListRef(cols))]
-                updated = list_update(cols, method, tuple(s.read(v) for v in args))
-                if updated is not None:
-                    s.lists[recv] = updated
-                    s.record(f"list.{method}", at)
-                    return [(s, UNKNOWN)]
+            if method == "copy" and not args and isinstance(cols := s.columns(recv), Columns):
+                return [(s, ListRef(cols))]
+            if s.update_list(recv, method, args, at):
+                return [(s, UNKNOWN)]
         if isinstance(recv, Model):
             arg = UNKNOWN if packed else (args[0] if args else kwargs.get("X", UNKNOWN))
             matrix = arg if isinstance(arg, Matrix) else None

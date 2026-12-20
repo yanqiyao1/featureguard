@@ -4,8 +4,8 @@ import ast
 import unittest
 
 from featureguard.domain import (
-    UNKNOWN, Columns, Frame, Items, Location, Matrix, Model, Symbol, Text,
-    attribute, library_call, literal, subscript,
+    UNKNOWN, Columns, Frame, Items, ListRef, Location, Matrix, Model, Symbol, Text,
+    attribute, concatenate_columns, library_call, literal, subscript,
 )
 
 
@@ -24,6 +24,19 @@ def call(source, fn=UNKNOWN, args=(), kw=None, *, receiver=UNKNOWN, method=""):
 
 
 class DomainTests(unittest.TestCase):
+    def test_concatenation_preserves_type_and_bounds_repeated_growth(self):
+        cols = Columns(("a",))
+        pair = Columns(("a", "a"))
+        first = concatenate_columns(cols, cols)
+        self.assertIsInstance(first, ListRef)
+        self.assertEqual(first.initial, pair)
+        self.assertIsNot(first, concatenate_columns(cols, cols))
+        tup = Columns(("b",), is_tuple=True)
+        self.assertEqual(concatenate_columns(tup, tup), Columns(("b", "b"), is_tuple=True))
+        self.assertIs(concatenate_columns(cols, tup), UNKNOWN)
+        self.assertIs(concatenate_columns(UNKNOWN, cols), UNKNOWN)
+        self.assertIs(concatenate_columns(Columns(("a",) * 16_384), cols), UNKNOWN)
+
     def test_column_literals_distinguish_lists_from_tuple_keys(self):
         self.assertEqual(literal(expr("'wind'"), ()), Text("wind"))
         for source, is_tuple in [("['a', 'b']", False), ("('a', 'b')", True)]:
