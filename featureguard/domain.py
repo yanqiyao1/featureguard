@@ -25,6 +25,9 @@ class Unknown:
 
 UNKNOWN = Unknown()
 
+# Repeated self-concatenation can double memory at every statement.
+_MAX_COLUMNS = 16_384
+
 
 @dataclass(frozen=True)
 class Text:
@@ -33,10 +36,17 @@ class Text:
 
 @dataclass(frozen=True)
 class Columns:
-    """Ordered literal column labels, not necessarily unique."""
+    """Immutable snapshot of ordered labels, not necessarily unique."""
 
     names: tuple[str, ...]
     is_tuple: bool = False
+
+
+@dataclass(frozen=True, eq=False)
+class ListRef:
+    """An allocation, compared by identity even for two identical literals."""
+
+    initial: Columns
 
 
 @dataclass(frozen=True)
@@ -63,9 +73,12 @@ class Loc:
     positional: bool = False
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class Model:
+    """An estimator allocation. A join may stand for several distinct objects."""
+
     site: Location
+    summary: bool = False
 
 
 @dataclass(frozen=True)
@@ -73,7 +86,16 @@ class Symbol:
     name: str
 
 
-Value: TypeAlias = Unknown | Text | Columns | Items | Frame | Matrix | Loc | Model | Symbol
+@dataclass(frozen=True)
+class BoundMethod:
+    """Python captures the object at attribute access, before the eventual call."""
+
+    receiver: ListRef | Model
+    name: str
+
+
+Value: TypeAlias = (Unknown | Text | Columns | ListRef | Items | Frame | Matrix
+                    | Loc | Model | Symbol | BoundMethod)
 
 
 def literal(node: ast.AST, values: tuple[Value, ...]) -> Value:
@@ -92,11 +114,30 @@ def literal(node: ast.AST, values: tuple[Value, ...]) -> Value:
 def attribute(base: Value, name: str) -> Value:
     if isinstance(base, Symbol):
         return Symbol(f"{base.name}.{name}")
+    if isinstance(base, (ListRef, Model)):
+        return BoundMethod(base, name)
     if isinstance(base, Matrix) and base.labeled and name == "values":
         return Matrix(base.names, base.origin)
     if name in {"loc", "iloc"} and (isinstance(base, Frame) or isinstance(base, Matrix) and base.labeled):
         return Loc(base, positional=name == "iloc")
     return UNKNOWN
+
+
+def list_update(cols: Columns, method: str, args: tuple[Value, ...]) -> Columns | None:
+    """Return a new snapshot for a known in-place update, or defer to havoc."""
+    names = cols.names
+    if method == "reverse" and not args:
+        return Columns(names[::-1])
+    if method == "sort" and not args:
+        return Columns(tuple(sorted(names)))
+    if len(args) == 1:
+        arg = args[0]
+        if method == "append" and isinstance(arg, Text) and len(names) < _MAX_COLUMNS:
+            return Columns((*names, arg.value))
+        if method == "extend" and isinstance(arg, Columns):
+            if len(names) + len(arg.names) <= _MAX_COLUMNS:
+                return Columns(names + arg.names)
+    return None
 
 
 def _full_slice(node: ast.expr) -> bool:
@@ -127,6 +168,16 @@ def _integer(node: ast.expr | None) -> int | None:
     return None
 
 
+def _slice_names(names: tuple[str, ...], selector: ast.Slice) -> tuple[str, ...] | None:
+    bounds = []
+    for part in (selector.lower, selector.upper, selector.step):
+        value = _integer(part)
+        if part is not None and value is None:
+            return None  # A dynamic bound cannot stand for an omitted one.
+        bounds.append(value)
+    return None if bounds[2] == 0 else names[slice(*bounds)]
+
+
 def _positions(matrix: Matrix, selector: ast.expr, at: Location) -> Value:
     """Project known feature names with the same indexing rules as a tuple."""
     if isinstance(selector, ast.List):
@@ -139,21 +190,31 @@ def _positions(matrix: Matrix, selector: ast.expr, at: Location) -> Value:
             names.append(matrix.names[index])
         selected = tuple(names)
     elif isinstance(selector, ast.Slice):
-        bounds = []
-        for part in (selector.lower, selector.upper, selector.step):
-            value = _integer(part)
-            if part is not None and value is None:
-                return UNKNOWN  # A dynamic bound cannot stand for an omitted one.
-            bounds.append(value)
-        if bounds[2] == 0:
+        section = _slice_names(matrix.names, selector)
+        if section is None:
             return UNKNOWN
-        selected = matrix.names[slice(*bounds)]
+        selected = section
     else:
         return UNKNOWN  # A scalar column index drops the feature axis.
     return Matrix(selected, at, labeled=matrix.labeled)
 
 
 def subscript(base: Value, key: Value, node: ast.Subscript, at: Location) -> Value:
+    if isinstance(base, Columns):
+        if isinstance(node.slice, ast.Slice):
+            names = _slice_names(base.names, node.slice)
+            if names is None:
+                return UNKNOWN
+            return Columns(names, True) if base.is_tuple else ListRef(Columns(names))
+        index = _integer(node.slice)
+        if index is not None and -len(base.names) <= index < len(base.names):
+            return Text(base.names[index])
+        return UNKNOWN
+    if isinstance(base, Items):
+        index = _integer(node.slice)
+        if index is not None and -len(base.values) <= index < len(base.values):
+            return base.values[index]
+        return UNKNOWN
     if isinstance(base, (Frame, Matrix)) and isinstance(key, Columns):
         # df["a", "b"] is one tuple-valued label, not the list ["a", "b"].
         if not key.is_tuple:
@@ -223,7 +284,7 @@ def _stack(name: str, args: tuple[Value, ...], kwargs: dict[str, Value],
         return UNKNOWN
     names: list[str] = []
     for matrix in matrices.values:
-        if not isinstance(matrix, Matrix):
+        if not isinstance(matrix, Matrix) or len(names) + len(matrix.names) > _MAX_COLUMNS:
             return UNKNOWN
         names.extend(matrix.names)
     return Matrix(tuple(names), at)

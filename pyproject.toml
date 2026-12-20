@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "featureguard-flow"
-version = "0.1.0"
-description = "Find feature schema drift between scikit-learn training and prediction"
+dynamic = ["version"]
+description = "Statically trace pandas and NumPy column order from scikit-learn fit to prediction"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []
@@ -15,3 +15,6 @@ featureguard = "featureguard.cli:main"
 
 [tool.setuptools]
 packages = ["featureguard"]
+
+[tool.setuptools.dynamic]
+version = {attr = "featureguard.__version__"}

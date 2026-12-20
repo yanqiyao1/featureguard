@@ -13,7 +13,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - run: python -m unittest discover -s tests -v
+      - run: python -W error -m unittest discover -s tests -v
       - run: python -m tools.experiment
       - run: python -m pip install --no-deps .
-      - run: featureguard examples/shared/quote.py
+      - name: Check the installed package outside the source directory
+        run: |
+          cd "$RUNNER_TEMP"
+          featureguard "$GITHUB_WORKSPACE/examples/shared/quote.py" --require-prediction

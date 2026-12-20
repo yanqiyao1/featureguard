@@ -11,6 +11,13 @@ EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 
 
 class Walkthroughs(unittest.TestCase):
+    def test_reordered_list_and_compensating_array_permutation(self):
+        result = analyze(load_project(EXAMPLES / "reordered" / "callback.py"))
+        self.assertEqual((result.predictions, result.verified), (3, 2))
+        issue, = result.diagnostics
+        self.assertEqual((issue.code, issue.at.line), ("FG001", 19))
+        self.assertEqual(dict(issue.related)["list.reverse"].line, 15)
+
     def test_cross_file_quote_explains_both_ends(self):
         result = analyze(load_project(EXAMPLES / "reordered" / "quote.py"))
         self.assertEqual((result.predictions, result.verified), (1, 0))

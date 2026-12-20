@@ -62,7 +62,10 @@ class DomainTests(unittest.TestCase):
     def test_resolved_imports_not_lookalike_names(self):
         mod = attribute(Symbol("sklearn"), "linear_model")
         ctor = attribute(mod, "LogisticRegression")
-        self.assertEqual(call("factory()", ctor), Model(AT))
+        first = call("factory()", ctor)
+        self.assertIsInstance(first, Model)
+        self.assertEqual(first.site, AT)
+        self.assertNotEqual(first, call("factory()", ctor))
         for fn in (UNKNOWN, Symbol("user.LogisticRegression"), Symbol("sklearn.svm.Mystery")):
             self.assertEqual(call("factory()", fn), UNKNOWN)
         self.assertEqual(call("pd.read_csv(path)", Symbol("pandas.read_csv"), (UNKNOWN,)), Frame())

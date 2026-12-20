@@ -154,7 +154,8 @@ class EngineTests(unittest.TestCase):
             FEATURES.reverse()
             m.predict(df[config.FEATURES])
         """, {"config": "FEATURES = ['lon', 'lat']"})
-        self.assertEqual((codes(r), r.verified), (["FG900", "FG003"], 1))
+        self.assertEqual((codes(r), r.verified), (["FG001"], 1))
+        self.assertEqual(r.diagnostics[0].actual, ("lat", "lon"))
 
     def test_import_time_mutation_does_not_freeze_an_obsolete_column_list(self):
         r = check("""
@@ -207,7 +208,7 @@ class EngineTests(unittest.TestCase):
         r = check("""
             cols = ['lon', 'lat']
             def reorder(c):
-                c.reverse()
+                c.sort(key=external_key)
             m.fit(df[cols], labels)
             alias = cols
             reorder(alias)
