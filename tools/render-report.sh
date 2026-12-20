@@ -17,9 +17,16 @@ if [ -z "$font" ]; then
 fi
 [ -n "$font" ] || { echo 'Install a Simplified Chinese font or set CJK_FONT.' >&2; exit 2; }
 
+sans=$font
+if [ "$(fc-match -f '%{family[0]}' 'PingFang SC')" = 'PingFang SC' ]; then
+  sans='PingFang SC'
+fi
+
 pandoc docs/report.md --from=markdown --pdf-engine=xelatex --syntax-highlighting=none \
-  -V papersize=a4 -V fontsize=12pt -V linestretch=1.06 \
+  --lua-filter=tools/report.lua -M 'title-meta=FeatureGuard 训练与推理特征顺序的静态检查' \
+  -V papersize=a4 -V fontsize=11pt -V linestretch=1.04 \
   -V geometry:'left=22mm,right=22mm,top=24mm,bottom=22mm' \
-  -V "CJKmainfont=$font" -V "CJKsansfont=$font" -V "CJKmonofont=$font" \
+  -V "CJKmainfont=$font" -V "CJKsansfont=$sans" -V "CJKmonofont=$font" \
+  -V CJKoptions=Scale=1 \
   -V colorlinks -V urlcolor=accent -V linkcolor=accent \
   --include-in-header=tools/report-header.tex -o docs/report.pdf

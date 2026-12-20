@@ -1,23 +1,22 @@
 % Presentation only. All report text and tables live in docs/report.md.
-\usepackage{xcolor,fancyhdr,titlesec,fvextra,newunicodechar,needspace}
-\newunicodechar{₁}{\textsubscript{1}}
-\newunicodechar{ₙ}{\textsubscript{n}}
+\usepackage{xcolor,fancyhdr,titlesec,fvextra}
 \definecolor{ink}{HTML}{183847}
 \definecolor{accent}{HTML}{21685C}
 \definecolor{quiet}{HTML}{546871}
 \setlength{\headheight}{14pt}
 \pagestyle{fancy}\fancyhf{}
 \fancyhead[L]{\footnotesize\sffamily\color{quiet}FeatureGuard}
-\fancyhead[R]{\footnotesize\sffamily\color{quiet}Technical Report}
+\fancyhead[R]{\footnotesize\sffamily\color{quiet}软件分析技术 · 课程项目报告}
 \fancyfoot[R]{\small\sffamily\color{quiet}\thepage}
 \renewcommand{\headrulewidth}{0.3pt}
-\titleformat{\section}{\LARGE\bfseries\color{ink}}{\thesection}{0.6em}{}
-\titleformat{\subsection}{\large\bfseries\color{ink}}{\thesubsection}{0.6em}{}
-\titleformat{\subsubsection}{\normalsize\bfseries\color{accent}}{\thesubsubsection}{0.6em}{}
-\AddToHook{cmd/subsection/before}{\Needspace{8\baselineskip}}
+\titleformat{\section}{\LARGE\sffamily\bfseries\color{ink}}{\thesection}{0.6em}{}
+\titleformat{\subsection}{\Large\sffamily\bfseries\color{ink}}{\thesubsection}{0.6em}{}
+\titleformat{\subsubsection}{\large\sffamily\bfseries\color{accent}}{\thesubsubsection}{0.6em}{}
 \titlespacing*{\section}{0pt}{2.3ex plus .4ex}{1.15ex}
 \titlespacing*{\subsection}{0pt}{2ex plus .4ex}{.75ex}
 \titlespacing*{\subsubsection}{0pt}{1.4ex plus .2ex}{.55ex}
-\DefineVerbatimEnvironment{verbatim}{Verbatim}{breaklines,breakanywhere,fontsize=\small}
+\DefineVerbatimEnvironment{verbatim}{Verbatim}{breaklines,breakanywhere,fontsize=\small,
+  frame=leftline,rulecolor=\color{accent},framesep=3mm,xleftmargin=3mm}
+\renewcommand{\arraystretch}{1.13}
 \emergencystretch=2em
 \raggedbottom
