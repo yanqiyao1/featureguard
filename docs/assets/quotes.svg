@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="334" viewBox="0 0 640 296"
+     role="img" aria-labelledby="title desc">
+  <title id="title">同一笔订单，三次预测</title>
+  <desc id="desc">模型按每小时 80 元和 20 元给两列工时计价。第 18 行人工在前，报价 320 元。第 19 行设备在前，报价 680 元，触发 FG001。第 20 行换回原顺序，报价 320 元。</desc>
+  <style>
+    svg {
+      --paper: #f5f8fa; --ink: #112d42; --muted: #435e70; --rule: #ccdbe2;
+      --labor: #a1ebdd; --machine: #ffd4b7; --pass: #136956; --error: #b52c28;
+      font: 500 22px "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+      text-anchor: middle;
+    }
+    @media (prefers-color-scheme: dark) {
+      svg {
+        --paper: #112638; --ink: #f0f7ff; --muted: #bdd0df; --rule: #395569;
+        --labor: #64e7cf; --machine: #ffb98d; --pass: #83e9cc; --error: #ff9e97;
+      }
+    }
+    .source { fill: var(--muted); font: 500 22px Menlo, Consolas, monospace }
+    .price { font: bold 32px "Avenir Next", Arial, sans-serif; font-variant-numeric: tabular-nums }
+    .check { fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round }
+    @media (max-width: 480px) {
+      .headings, .source, .hours { font-size: 24px }
+    }
+  </style>
+  <rect width="640" height="296" fill="var(--paper)" rx="12"/>
+  <g class="headings" fill="var(--muted)" font-size="20">
+    <text x="46" y="36">行号</text>
+    <text x="151" y="36">第 1 列 × 80</text>
+    <text x="309" y="36">第 2 列 × 20</text>
+    <text x="450" y="36">报价</text>
+    <text x="573" y="36">静态检查</text>
+  </g>
+  <path d="M20 52H620" stroke="var(--rule)"/>
+  <g class="source">
+    <text x="46" y="99">18</text>
+    <text x="46" y="175">19</text>
+    <text x="46" y="251">20</text>
+  </g>
+
+  <!-- Each band follows a feature, while the two position weights stay fixed. -->
+  <g fill="none">
+    <path d="M309 90C309 138 151 118 151 166S309 194 309 242" stroke="var(--machine)" stroke-width="9"/>
+    <path d="M151 90C151 138 309 118 309 166S151 194 151 242" stroke="var(--paper)" stroke-width="19"/>
+    <path d="M151 90C151 138 309 118 309 166S151 194 151 242" stroke="var(--labor)" stroke-width="9"/>
+  </g>
+  <g fill="var(--labor)">
+    <rect x="89" y="69" width="124" height="42" rx="8"/>
+    <rect x="247" y="145" width="124" height="42" rx="8"/>
+    <rect x="89" y="221" width="124" height="42" rx="8"/>
+  </g>
+  <g fill="var(--machine)">
+    <rect x="247" y="69" width="124" height="42" rx="8"/>
+    <rect x="89" y="145" width="124" height="42" rx="8"/>
+    <rect x="247" y="221" width="124" height="42" rx="8"/>
+  </g>
+  <g class="hours" fill="#112d42" font-weight="600">
+    <text x="151" y="98">人工 2 h</text>
+    <text x="309" y="98">设备 8 h</text>
+    <text x="151" y="174">设备 8 h</text>
+    <text x="309" y="174">人工 2 h</text>
+    <text x="151" y="250">人工 2 h</text>
+    <text x="309" y="250">设备 8 h</text>
+  </g>
+  <g class="price" fill="var(--ink)">
+    <text x="450" y="101">¥320</text>
+    <text x="450" y="177" fill="var(--error)">¥680</text>
+    <text x="450" y="253">¥320</text>
+  </g>
+  <g color="var(--pass)" fill="currentColor">
+    <path class="check" d="M532 90l6 6 12-13M532 242l6 6 12-13"/>
+    <text x="585" y="98">通过</text>
+    <text x="585" y="250">通过</text>
+  </g>
+  <g color="var(--error)" fill="currentColor">
+    <path class="check" d="M525 159l14 14m0-14-14 14"/>
+    <text x="586" y="174" font-family="Menlo, Consolas, monospace" font-weight="bold">FG001</text>
+  </g>
+</svg>
