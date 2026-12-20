@@ -41,6 +41,14 @@ class Case:
     name: str
     source: str
     expected: tuple[str, ...]
+    orders: tuple[tuple[str, ...], tuple[str, ...]] | None = None
+
+
+def order_case(name, source, train, serve):
+    # The scorer determines the verdict. A mismatch must also explain both orders.
+    if score(train) == score(serve):
+        return Case(name, HEADER + source, ())
+    return Case(name, HEADER + source, ("FG001",), (train, serve))
 
 
 def order_cases():
@@ -48,9 +56,39 @@ def order_cases():
     for train in orders:
         for serve in orders:
             source = f"m.fit({project(train)}, y)\nm.predict({project(serve)})\n"
-            # The oracle measures a concrete output, not the checker's schema comparison.
-            expected = ("FG001",) if score(train) != score(serve) else ()
-            yield Case(f"{'/'.join(train)} -> {'/'.join(serve)}", HEADER + source, expected)
+            yield order_case(f"{'/'.join(train)} -> {'/'.join(serve)}", source, train, serve)
+
+
+def positional_cases():
+    train = tuple(VALUES)
+    setup = f"x = {project(train)}\nm.fit(x, y)\n"
+    for order in permutations(range(len(train))):
+        serve = tuple(train[i] for i in order)
+        for offset in (0, -len(train)):
+            indices = [i + offset for i in order]
+            source = setup + f"m.predict(x[:, {indices}])\n"
+            yield order_case(f"positions {indices}", source, train, serve)
+
+
+def mutation_cases():
+    train = tuple(VALUES)
+    reversed_order = train[::-1]
+    setup = f"cols = {list(train)!r}\nm.fit(df[cols].to_numpy(), y)\n"
+    current = "df[cols].to_numpy()"
+    # The saved method still refers to the original list after rebinding cols.
+    rebind = f"old = cols\nrev = cols.reverse\ncols = {list(train)!r}\nrev()"
+    for name, change, prediction, serve in (
+        ("direct", "cols.reverse()", current, reversed_order),
+        ("alias", "alias = cols\nalias.reverse()", current, reversed_order),
+        ("bound", "rev = cols.reverse\nrev()", current, reversed_order),
+        ("callback", "def apply(f):\n    f()\napply(cols.reverse)", current, reversed_order),
+        ("twice", "rev = cols.reverse\nrev()\nrev()", current, train),
+        ("old-list", rebind, "df[old].to_numpy()", reversed_order),
+        ("new-list", rebind, current, train),
+        ("snapshot", f"x = {current}\ncols.reverse()", "x", train),
+    ):
+        source = setup + f"{change}\nm.predict({prediction})\n"
+        yield order_case(name, source, train, serve)
 
 
 def extras():
@@ -79,19 +117,24 @@ def run():
     groups, failures = {}, []
     with TemporaryDirectory() as tmp:
         entry = Path(tmp) / "sample.py"
-        for label, cases in (("permutations", order_cases()), ("supplemental", extras())):
+        for label, cases in (("permutations", order_cases()), ("supplemental", extras()),
+                             ("positional", positional_cases()), ("mutations", mutation_cases())):
             totals = {"cases": 0, "expected_clean": 0, "expected_diagnostic": 0, "matched": 0}
             for case in cases:
                 entry.write_text(case.source, encoding="utf-8")
                 result = analyze(load_project(entry))
                 codes = tuple(d.code for d in result.diagnostics)
+                issue = result.diagnostics[0] if len(codes) == 1 else None
+                orders = (issue.expected, issue.actual) if issue else None
                 correct = (codes == case.expected and result.predictions == 1
+                           and (case.orders is None or case.orders == orders)
                            and result.verified == int(not case.expected))
                 totals["cases"] += 1
                 totals["expected_diagnostic" if case.expected else "expected_clean"] += 1
                 totals["matched"] += int(correct)
                 if not correct:
                     failures.append({"name": case.name, "expected": case.expected, "got": codes,
+                                     "expected_orders": case.orders, "got_orders": orders,
                                      "predictions": result.predictions, "verified": result.verified})
             groups[label] = totals
     return {

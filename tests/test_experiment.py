@@ -19,6 +19,12 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual(report["groups"]["supplemental"], {
             "cases": 7, "expected_clean": 3, "expected_diagnostic": 4, "matched": 7,
         })
+        self.assertEqual(report["groups"]["positional"], {
+            "cases": 12, "expected_clean": 2, "expected_diagnostic": 10, "matched": 12,
+        })
+        self.assertEqual(report["groups"]["mutations"], {
+            "cases": 8, "expected_clean": 3, "expected_diagnostic": 5, "matched": 8,
+        })
 
 
 if __name__ == "__main__":
