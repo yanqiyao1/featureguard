@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "featureguard-flow"
 dynamic = ["version"]
-description = "Statically trace pandas and NumPy column order from scikit-learn fit to prediction"
+description = "Check scikit-learn feature order across fit and predict with context-sensitive data-flow analysis"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []

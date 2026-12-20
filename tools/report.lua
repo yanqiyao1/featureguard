@@ -15,6 +15,7 @@ end
 -- Pandoc estimates pipe-table widths from the separator row. Allocate extra
 -- space for prose, especially in tables with a short mathematical first column.
 local widths = {
+  ["讲次"] = {0.17, 0.36, 0.47},
   ["分量"] = {0.10, 0.44, 0.46},
   ["表达式"] = {0.36, 0.64},
   ["程序组"] = {0.61, 0.15, 0.12, 0.12},

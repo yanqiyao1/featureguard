@@ -5,11 +5,14 @@
 <p align="center">
   <a href="docs/report.pdf"><strong>报告 PDF</strong></a> ·
   <a href="docs/report.md">在线阅读</a> ·
+  <a href="#课程技术与实现">课程技术</a> ·
   <a href="docs/case-study.md">实验记录</a> ·
   <a href="examples/reordered/callback.py">示例</a>
 </p>
 
-**FeatureGuard** 从 Python 源码检查 scikit-learn 模型在训练和预测时的特征顺序。即使 `.to_numpy()` 去掉了列名，它也能追踪各列的来源，指出与模型上次训练相比，第几列最先发生了错位。
+**FeatureGuard** 静态检查 Python 代码中 scikit-learn 模型训练与预测的特征顺序。即使 `.to_numpy()` 去掉了列名，它也能指出与模型上次训练相比，第几列最先错位，以及这列来自哪行代码。
+
+分析器用**前向数据流分析**追踪 pandas 和 NumPy 的列序，用**上下文敏感的过程间分析**区分同一函数的多次调用。遇到列表修改和条件分支时，再借助**别名分析**和**有界路径敏感分析**判断哪些预测受到影响。
 
 ## 同一笔订单，三次报价
 
@@ -17,7 +20,7 @@
 
 ```sh
 python3 -m featureguard \
- examples/reordered/callback.py
+  examples/reordered/callback.py
 ```
 
 [训练时](examples/reordered/training.py#L12-L14)，第一列是人工工时，每小时 80 元。第二列是设备工时，每小时 20 元。一笔订单用了 2 小时人工、8 小时设备，应该报 **320 元**。[实际运行示例](docs/case-study.md#2-复现报告里的三次报价)时，三次输入的形状都是 `(1, 2)`。
@@ -109,16 +112,18 @@ JSON 的 `schema_version` 为 1。`diagnostics` 存放诊断，`errors` 存放�
 
 </details>
 
-## 分析器怎样判断列序
+## 课程技术与实现
 
-| 课程方法 | 在报价程序中解决的问题 |
-| --- | --- |
-| [前向数据流](featureguard/domain.py) | 把有序列名、重复次数和来源位置保存在抽象值中，传给后续操作。 |
-| [过程间分析](featureguard/engine.py) | 对三次 `pack` 调用分别绑定实参。按调用展开本地函数，按手写摘要处理库调用。 |
-| [别名分析](featureguard/state.py) | `reorder` 绑定到原列表，已取出的矩阵保留当时的列序。模型别名共享同一份训练记录。 |
-| [路径敏感分析](featureguard/engine.py#L244) | 分支各自保留训练和预测的列序。[诊断模块](featureguard/diagnostics.py)汇总到达同一预测位置的结果。 |
+| 讲次 | 课程技术 | 在代码中怎样用 |
+| --- | --- | --- |
+| 第 3、4 讲 | [抽象域](featureguard/domain.py#L37-L67)与[转换函数](featureguard/domain.py#L191-L209) | 矩阵的抽象值只记录有序列名、来源位置和能否按名称选列。遇到 `[:, [1, 0]]` 就按下标交换两个列名。 |
+| 第 3、6 讲 | [流敏感的前向数据流分析](featureguard/engine.py#L188-L194) | 按语句顺序传播列序。第 15 行反转列表后，第 12 行取出的 `before` 仍按原顺序排列，第 16 行的 `after` 已经换列。 |
+| 第 6 讲 | [有界路径敏感分析](featureguard/engine.py#L244-L269)与[状态合并](featureguard/state.py#L104-L140) | 同一分支的训练和预测列序成对保留。路径过多时合并状态，无法确认的列序记为未知。 |
+| 第 7 讲 | [上下文敏感的过程间分析](featureguard/engine.py#L464-L514) | 训练时调用一次 `pack`，报价前又调用两次。每次分别绑定实参，把返回值传回原调用点。 |
+| 第 8 讲 | [库函数摘要](featureguard/domain.py#L303-L324) | 手写规则概括库调用对列序的影响。`to_numpy()` 保序，`np.hstack` 按输入顺序拼接已知的二维矩阵。 |
+| 第 9、10 讲 | [指向分析](featureguard/domain.py#L76-L94)与[别名分析](featureguard/engine.py#L427-L443) | 跟踪列名列表和模型的引用。`reorder` 绑定到原列表。`q = m` 后，`q.fit(...)` 更新的也是 `m.predict(...)` 读取的训练记录。 |
 
-**路径预算会改变判断吗？** [共享配置示例](examples/shared/quote.py#L9-L18)有两种可能的列序，但每条分支内训练和预测始终一致。默认预算为 32，工具能验证该预测。把预算降到 1，两个分支提前汇合，工具会报 `FG900` 和 `FG003`，表示已无法确认列序。
+**保留路径有什么用？** [共享配置示例](examples/shared/quote.py#L9-L18)有两种可能的列序，但每条分支内训练和预测始终一致。默认路径预算为 32，工具能验证该预测。把预算降到 1，两个分支提前合并，工具会报 `FG900` 和 `FG003`，表示已无法确认列序。[回归测试](tests/test_walkthroughs.py#L31-L37)对照了这两次分析的结果。
 
 ```sh
 python3 -m featureguard \
