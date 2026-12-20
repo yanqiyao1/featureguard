@@ -60,6 +60,7 @@ class Matrix:
 @dataclass(frozen=True)
 class Loc:
     frame: Frame | Matrix
+    positional: bool = False
 
 
 @dataclass(frozen=True)
@@ -93,8 +94,8 @@ def attribute(base: Value, name: str) -> Value:
         return Symbol(f"{base.name}.{name}")
     if isinstance(base, Matrix) and base.labeled and name == "values":
         return Matrix(base.names, base.origin)
-    if name == "loc" and (isinstance(base, Frame) or isinstance(base, Matrix) and base.labeled):
-        return Loc(base)
+    if name in {"loc", "iloc"} and (isinstance(base, Frame) or isinstance(base, Matrix) and base.labeled):
+        return Loc(base, positional=name == "iloc")
     return UNKNOWN
 
 
@@ -115,18 +116,62 @@ def _project(frame: Frame | Matrix, names: tuple[str, ...], at: Location) -> Val
     return Matrix(names, at, labeled=True)
 
 
+def _integer(node: ast.expr | None) -> int | None:
+    """Read a signed literal. A boolean in an index list may be a mask."""
+    sign = 1
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+        sign = -1 if isinstance(node.op, ast.USub) else 1
+        node = node.operand
+    if isinstance(node, ast.Constant) and type(node.value) is int:
+        return sign * node.value
+    return None
+
+
+def _positions(matrix: Matrix, selector: ast.expr, at: Location) -> Value:
+    """Project known feature names with the same indexing rules as a tuple."""
+    if isinstance(selector, ast.List):
+        names = []
+        width = len(matrix.names)
+        for item in selector.elts:
+            index = _integer(item)
+            if index is None or not -width <= index < width:
+                return UNKNOWN
+            names.append(matrix.names[index])
+        selected = tuple(names)
+    elif isinstance(selector, ast.Slice):
+        bounds = []
+        for part in (selector.lower, selector.upper, selector.step):
+            value = _integer(part)
+            if part is not None and value is None:
+                return UNKNOWN  # A dynamic bound cannot stand for an omitted one.
+            bounds.append(value)
+        if bounds[2] == 0:
+            return UNKNOWN
+        selected = matrix.names[slice(*bounds)]
+    else:
+        return UNKNOWN  # A scalar column index drops the feature axis.
+    return Matrix(selected, at, labeled=matrix.labeled)
+
+
 def subscript(base: Value, key: Value, node: ast.Subscript, at: Location) -> Value:
-    if isinstance(base, Loc):
-        axes = node.slice
-        if (isinstance(axes, ast.Tuple) and len(axes.elts) == 2 and _full_slice(axes.elts[0])
-                and isinstance(key, Items) and len(key.values) == 2
-                and isinstance(key.values[1], Columns) and not key.values[1].is_tuple):
-            return _project(base.frame, key.values[1].names, at)
-        return UNKNOWN
     if isinstance(base, (Frame, Matrix)) and isinstance(key, Columns):
         # df["a", "b"] is one tuple-valued label, not the list ["a", "b"].
         if not key.is_tuple:
             return _project(base, key.names, at)
+
+    axes = node.slice
+    if not (isinstance(axes, ast.Tuple) and len(axes.elts) == 2 and _full_slice(axes.elts[0])):
+        return UNKNOWN
+    if isinstance(base, Matrix) and not base.labeled:
+        return _positions(base, axes.elts[1], at)
+    if isinstance(base, Loc):
+        if base.positional:
+            if isinstance(base.frame, Matrix):
+                return _positions(base.frame, axes.elts[1], at)
+            return UNKNOWN
+        if (isinstance(key, Items) and len(key.values) == 2
+                and isinstance(key.values[1], Columns) and not key.values[1].is_tuple):
+            return _project(base.frame, key.values[1].names, at)
     return UNKNOWN
 
 
@@ -144,11 +189,6 @@ _ESTIMATOR_MODULES = {
 }
 _ESTIMATORS = frozenset(f"sklearn.{mod}.{name}"
                         for mod, names in _ESTIMATOR_MODULES.items() for name in names)
-
-
-def _int_literal(node: ast.expr | None, expected: int) -> bool:
-    return (isinstance(node, ast.Constant) and type(node.value) is int
-            and node.value == expected)
 
 
 def _pandas_frame(name: str, args: tuple[Value, ...], kwargs: dict[str, Value]) -> Value:
@@ -175,7 +215,7 @@ def _stack(name: str, args: tuple[Value, ...], kwargs: dict[str, Value],
         if len(args) > 2 or len(args) == 2 and "axis" in kwargs:
             return UNKNOWN
         axis = node.args[1] if len(args) == 2 else params.get("axis")
-        if not _int_literal(axis, 1):
+        if _integer(axis) != 1:
             return UNKNOWN  # Default axis=0 stacks rows, not features.
     elif len(args) > 1:
         return UNKNOWN
